@@ -40,7 +40,11 @@ class CompanyScopedViewSet(viewsets.ModelViewSet):
 
 class OutletScopedViewSet(CompanyScopedViewSet):
     def get_queryset(self):
-        return self.queryset.filter(outlet__company__memberships__user=self.request.user).distinct()
+        # Use a membership subquery instead of a join plus DISTINCT. Several
+        # actions lock these rows with SELECT FOR UPDATE, which PostgreSQL
+        # rejects when DISTINCT is present.
+        visible_company_ids=Membership.objects.filter(user_id=self.request.user.pk).values('company_id')
+        return self.queryset.filter(outlet__company_id__in=visible_company_ids)
 
 
 class PayrollAdminPermission(BasePermission):
@@ -116,7 +120,9 @@ class StaffShiftViewSet(OutletScopedViewSet): queryset=StaffShift.objects.select
 
 class PayrollRunViewSet(OutletScopedViewSet):
     queryset=PayrollRun.objects.prefetch_related('entries__staff'); serializer_class=PayrollRunSerializer; permission_classes=[IsAuthenticated,PayrollAdminPermission]
-    def get_queryset(self): return self.queryset.filter(outlet__company__memberships__user=self.request.user,outlet__company__memberships__role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).distinct()
+    def get_queryset(self):
+        admin_company_ids=Membership.objects.filter(user_id=self.request.user.pk,role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).values('company_id')
+        return self.queryset.filter(outlet__company_id__in=admin_company_ids)
     def perform_create(self,serializer):
         run=serializer.save(created_by=self.request.user); self.audit('created',run)
     @action(detail=True,methods=['post'])
@@ -146,7 +152,9 @@ class PayrollRunViewSet(OutletScopedViewSet):
 
 class PayrollEntryViewSet(OutletScopedViewSet):
     queryset=PayrollEntry.objects.select_related('run','staff','run__outlet'); serializer_class=PayrollEntrySerializer; permission_classes=[IsAuthenticated,PayrollAdminPermission]
-    def get_queryset(self): return self.queryset.filter(run__outlet__company__memberships__user=self.request.user,run__outlet__company__memberships__role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).distinct()
+    def get_queryset(self):
+        admin_company_ids=Membership.objects.filter(user_id=self.request.user.pk,role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).values('company_id')
+        return self.queryset.filter(run__outlet__company_id__in=admin_company_ids)
     def perform_create(self,serializer):
         entry=serializer.save(); self.audit('created',entry)
     def perform_update(self,serializer):
@@ -227,7 +235,9 @@ class RestaurantOrderViewSet(OutletScopedViewSet):
 class InvoiceViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_value_regex=r'[0-9a-fA-F-]{36}'
     serializer_class=InvoiceSerializer; permission_classes=[IsAuthenticated]
-    def get_queryset(self): return Invoice.objects.filter(outlet__company__memberships__user=self.request.user).distinct()
+    def get_queryset(self):
+        visible_company_ids=Membership.objects.filter(user_id=self.request.user.pk).values('company_id')
+        return Invoice.objects.filter(outlet__company_id__in=visible_company_ids)
     @action(detail=True,methods=['post'])
     @transaction.atomic
     def payments(self,request,pk=None):
@@ -247,7 +257,9 @@ class InvoiceViewSet(viewsets.ReadOnlyModelViewSet):
 class KitchenTicketViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_value_regex=r'[0-9a-fA-F-]{36}'
     serializer_class=KitchenTicketSerializer; permission_classes=[IsAuthenticated]
-    def get_queryset(self): return KitchenTicket.objects.filter(order__outlet__company__memberships__user=self.request.user).prefetch_related('lines').distinct()
+    def get_queryset(self):
+        visible_company_ids=Membership.objects.filter(user_id=self.request.user.pk).values('company_id')
+        return KitchenTicket.objects.filter(order__outlet__company_id__in=visible_company_ids).prefetch_related('lines')
     @action(detail=True,methods=['post'],url_path='transition')
     @transaction.atomic
     def transition(self,request,pk=None):
@@ -313,3 +325,4 @@ class DashboardSummaryViewSet(viewsets.ViewSet):
         outlet_qs=DiningTable.objects.filter(outlet__company_id__in=outlets)
         sales=Invoice.objects.filter(outlet__company_id__in=outlets,issued_at__date=timezone.localdate()).values('outlet_id','outlet__name').annotate(total=Sum('total')).order_by('outlet__name')
         return Response({'tables':{'available':outlet_qs.filter(status='available').count(),'occupied':outlet_qs.filter(status='occupied').count()},'open_orders':RestaurantOrder.objects.filter(outlet__company_id__in=outlets,status__in=['open','sent','served']).count(),'active_reservations':Reservation.objects.filter(outlet__company_id__in=outlets,status='booked').count(),'queued_kitchen_tickets':KitchenTicket.objects.filter(order__outlet__company_id__in=outlets,status__in=['queued','preparing']).count(),'low_stock_items':sum(1 for item in InventoryItem.objects.filter(outlet__company_id__in=outlets,is_active=True) if item.on_hand <= item.reorder_level),'outlet_sales_today':[{'outlet_id':str(row['outlet_id']),'outlet':row['outlet__name'],'total':str(row['total'])} for row in sales]})
+
