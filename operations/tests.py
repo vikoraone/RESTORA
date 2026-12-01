@@ -97,12 +97,47 @@ class HospitalityOperationsTests(TestCase):
         payload={'outlet':str(self.outlet.id),'room':str(room.id),'customer':str(self.customer.id),'starts_at':'2026-12-02T12:00:00Z','ends_at':'2026-12-04T12:00:00Z'}
         first=self.client.post('/api/operations/room-bookings/',payload,format='json'); self.assertEqual(first.status_code,201,first.data)
         overlap=self.client.post('/api/operations/room-bookings/',{**payload,'starts_at':'2026-12-03T12:00:00Z'},format='json'); self.assertEqual(overlap.status_code,400)
+        checked_in=self.client.post(f"/api/operations/room-bookings/{first.data['id']}/transition/",{'status':'checked_in'},format='json')
+        self.assertEqual(checked_in.status_code,200,checked_in.data)
+        self.assertEqual(Room.objects.get(pk=room.pk).status,Room.Status.OCCUPIED)
+        checked_out=self.client.post(f"/api/operations/room-bookings/{first.data['id']}/transition/",{'status':'checked_out'},format='json')
+        self.assertEqual(checked_out.status_code,200,checked_out.data)
+        self.assertEqual(Room.objects.get(pk=room.pk).status,Room.Status.CLEANING)
+        available=self.client.patch(f'/api/operations/rooms/{room.pk}/',{'status':'available'},format='json')
+        self.assertEqual(available.status_code,200,available.data)
+        self.assertEqual(available.data['status'],Room.Status.AVAILABLE)
 
     def test_housekeeping_task_can_be_assigned_to_outlet_staff(self):
         room=Room.objects.create(outlet=self.outlet,number='102',room_type='Twin',nightly_rate='75.00')
         staff=StaffProfile.objects.create(outlet=self.outlet,name='Mira',job_title='Housekeeper')
         task=self.client.post('/api/operations/housekeeping/',{'outlet':str(self.outlet.id),'room':str(room.id),'assigned_to':str(staff.id),'due_at':'2026-12-04T09:00:00Z','notes':'Prepare for arrival'},format='json')
         self.assertEqual(task.status_code,201,task.data); self.assertEqual(task.data['status'],HousekeepingTask.Status.SCHEDULED)
+
+    def test_catalog_and_customer_records_can_be_created_through_api(self):
+        category=self.client.post('/api/operations/menu-categories/',{'outlet':str(self.outlet.pk),'name':'Drinks','sort_order':1},format='json')
+        self.assertEqual(category.status_code,201,category.data)
+        item=self.client.post('/api/operations/menu-items/',{'outlet':str(self.outlet.pk),'category':category.data['id'],'name':'Lime Soda','price':'45.00','tax_rate':'5.00'},format='json')
+        self.assertEqual(item.status_code,201,item.data)
+        stock=self.client.post('/api/operations/inventory-items/',{'outlet':str(self.outlet.pk),'name':'Lime','unit':'kg','reorder_level':'1.000'},format='json')
+        self.assertEqual(stock.status_code,201,stock.data); self.assertEqual(stock.data['on_hand'],'0.000')
+        table=self.client.post('/api/operations/tables/',{'outlet':str(self.outlet.pk),'name':'T2','seats':2},format='json')
+        self.assertEqual(table.status_code,201,table.data)
+        customer=self.client.post('/api/operations/customers/',{'company':str(self.company.pk),'name':'API Guest','phone':'9000000022'},format='json')
+        self.assertEqual(customer.status_code,201,customer.data)
+
+    def test_banquet_event_can_be_created_and_confirmed(self):
+        event=self.client.post('/api/operations/banquet-events/',{'outlet':str(self.outlet.pk),'customer':str(self.customer.pk),'name':'Company dinner','starts_at':'2026-12-10T18:00:00Z','guest_count':40,'notes':'Demo event'},format='json')
+        self.assertEqual(event.status_code,201,event.data); self.assertEqual(event.data['status'],'lead')
+        confirmed=self.client.patch(f"/api/operations/banquet-events/{event.data['id']}/",{'status':'confirmed'},format='json')
+        self.assertEqual(confirmed.status_code,200,confirmed.data); self.assertEqual(confirmed.data['status'],'confirmed')
+
+    def test_staff_shift_rejects_an_overlapping_shift(self):
+        staff=StaffProfile.objects.create(outlet=self.outlet,name='Ravi',job_title='Server')
+        payload={'outlet':str(self.outlet.pk),'staff':str(staff.pk),'starts_at':'2026-12-05T09:00:00Z','ends_at':'2026-12-05T17:00:00Z'}
+        first=self.client.post('/api/operations/shifts/',payload,format='json')
+        self.assertEqual(first.status_code,201,first.data)
+        overlap=self.client.post('/api/operations/shifts/',{**payload,'starts_at':'2026-12-05T16:00:00Z','ends_at':'2026-12-05T20:00:00Z'},format='json')
+        self.assertEqual(overlap.status_code,400)
 
     def test_payroll_draft_approval_and_finalization(self):
         staff=StaffProfile.objects.create(outlet=self.outlet,name='Nila',job_title='Server')
@@ -124,4 +159,5 @@ class HospitalityOperationsTests(TestCase):
         client=APIClient(); client.force_authenticate(stranger)
         response=client.get('/api/operations/tables/')
         self.assertEqual(response.status_code,200); self.assertEqual(response.data,[])
+
 
