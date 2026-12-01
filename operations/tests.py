@@ -60,6 +60,34 @@ class HospitalityOperationsTests(TestCase):
         with self.assertRaises(ValueError):
             InvoicePayment.objects.get(idempotency_key='payment-1').save()
 
+    def test_public_checkout_creates_online_order_and_is_idempotent(self):
+        key='a' * 32
+        url=f'/order/{self.outlet.pk}/'
+        page=self.client.get(url)
+        self.assertEqual(page.status_code,200)
+        payload={'checkout_key':key,'name':'Public Guest','phone':'9000000099',f'qty_{self.dish.pk}':'2'}
+        response=self.client.post(url,payload)
+        self.assertEqual(response.status_code,200)
+        self.assertContains(response,'Order received')
+        order=RestaurantOrder.objects.get(public_checkout_key=key)
+        self.assertEqual(order.channel,RestaurantOrder.Channel.ONLINE)
+        self.assertEqual(order.lines.get().quantity,2)
+        self.assertEqual(order.lines.get().unit_price,Decimal('10.00'))
+        self.assertTrue(self.company.audit_logs.filter(action='order.public_checkout_created',target_id=str(order.pk)).exists())
+        duplicate=self.client.post(url,payload)
+        self.assertEqual(duplicate.status_code,200)
+        self.assertEqual(RestaurantOrder.objects.filter(public_checkout_key=key).count(),1)
+        self.assertEqual(order.lines.count(),1)
+
+    def test_public_checkout_rejects_zero_quantity(self):
+        response=self.client.post(f'/order/{self.outlet.pk}/',{
+            'checkout_key':'b' * 32,'name':'Guest','phone':'9000000098',
+            f'qty_{self.dish.pk}':'0',
+        })
+        self.assertEqual(response.status_code,200)
+        self.assertContains(response,'Choose at least one item')
+        self.assertFalse(RestaurantOrder.objects.filter(public_checkout_key='b' * 32).exists())
+
     def test_manual_accounting_journal_requires_balanced_lines(self):
         accounts={account.code:account for account in self.company.accounts.all()}
         url='/api/finance/journals/'
@@ -159,5 +187,4 @@ class HospitalityOperationsTests(TestCase):
         client=APIClient(); client.force_authenticate(stranger)
         response=client.get('/api/operations/tables/')
         self.assertEqual(response.status_code,200); self.assertEqual(response.data,[])
-
 

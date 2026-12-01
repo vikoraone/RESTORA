@@ -7,6 +7,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from core.views import CompanyViewSet, OutletViewSet, dashboard, register_company
 from operations import views as ops
 from finance import views as finance_views
+from operations.public_views import public_order
 router=DefaultRouter(); router.register('companies',CompanyViewSet,basename='company'); router.register('outlets',OutletViewSet,basename='outlet')
 router.register('operations/summary',ops.DashboardSummaryViewSet,basename='operations-summary')
 router.register('operations/customers',ops.CustomerViewSet,basename='operations-customers')
@@ -32,4 +33,4 @@ router.register('operations/payroll-entries',ops.PayrollEntryViewSet,basename='o
 router.register('finance/accounts',finance_views.AccountViewSet,basename='finance-accounts')
 router.register('finance/journals',finance_views.JournalEntryViewSet,basename='finance-journals')
 def health(request): return JsonResponse({'status':'ok','service':'restora'})
-urlpatterns=[path('admin/',admin.site.urls),path('api/health/',health),path('api/token/',TokenObtainPairView.as_view()),path('api/token/refresh/',TokenRefreshView.as_view()),path('api/schema/',SpectacularAPIView.as_view(),name='schema'),path('api/docs/',SpectacularSwaggerView.as_view(url_name='schema'),name='swagger-ui'),path('api/finance/trial-balance/',finance_views.TrialBalanceView.as_view(),name='trial-balance'),path('api/',include(router.urls)),path('accounts/register/',register_company,name='register-company'),path('accounts/',include('django.contrib.auth.urls')),path('',dashboard,name='dashboard')]
+urlpatterns=[path('admin/',admin.site.urls),path('api/health/',health),path('api/token/',TokenObtainPairView.as_view()),path('api/token/refresh/',TokenRefreshView.as_view()),path('api/schema/',SpectacularAPIView.as_view(),name='schema'),path('api/docs/',SpectacularSwaggerView.as_view(url_name='schema'),name='swagger-ui'),path('api/finance/trial-balance/',finance_views.TrialBalanceView.as_view(),name='trial-balance'),path('api/',include(router.urls)),path('accounts/register/',register_company,name='register-company'),path('accounts/',include('django.contrib.auth.urls')),path('order/<uuid:outlet_id>/',public_order,name='public-order'),path('',dashboard,name='dashboard')]

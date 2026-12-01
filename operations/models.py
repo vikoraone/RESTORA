@@ -86,6 +86,7 @@ class RestaurantOrder(OutletModel):
     channel = models.CharField(max_length=12, choices=Channel.choices, default=Channel.DINE_IN)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN)
     notes = models.CharField(max_length=500, blank=True)
+    public_checkout_key = models.CharField(max_length=64, unique=True, null=True, blank=True, editable=False)
 
 
 class OrderLine(UUIDModel):

@@ -1,0 +1,23 @@
+services:
+  migrate:
+    build: .
+    env_file: .env.cloud
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    profiles: ["deploy"]
+    restart: "no"
+
+  web:
+    build: .
+    env_file: .env.cloud
+    command: ["uvicorn", "restora.asgi:application", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    expose: ["8000"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import Request, urlopen; urlopen(Request('http://127.0.0.1:8000/api/health/', headers={'X-Forwarded-Proto':'https'}), timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    environment:
+      DEBUG: "0"
+      SECURE_SSL_REDIRECT: "1"

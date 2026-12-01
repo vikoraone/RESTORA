@@ -4,5 +4,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
-RUN python manage.py collectstatic --noinput
+RUN DEBUG=1 python manage.py collectstatic --noinput && useradd --system --uid 10001 --create-home restora
+USER 10001:10001
 EXPOSE 8000

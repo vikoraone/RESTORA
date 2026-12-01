@@ -4,7 +4,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 env = environ.Env(DEBUG=(bool, False))
 environ.Env.read_env(BASE_DIR / '.env')
 SECRET_KEY = env('SECRET_KEY', default='unsafe-dev-key-change-me')
-DEBUG = env('DEBUG', default=True)
+DEBUG = env('DEBUG', default=False)
 if not DEBUG and SECRET_KEY == 'unsafe-dev-key-change-me':
     raise RuntimeError('Set a unique SECRET_KEY in the environment before production startup.')
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=['localhost', '127.0.0.1'])
@@ -17,6 +17,7 @@ ASGI_APPLICATION = 'restora.asgi.application'
 REDIS_URL = env('REDIS_URL', default='')
 CHANNEL_LAYERS = {'default': {'BACKEND': 'channels_redis.core.RedisChannelLayer','CONFIG': {'hosts': [REDIS_URL]}}} if REDIS_URL else {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}}
 DATABASES = {'default': env.db('DATABASE_URL', default=f'sqlite:///{BASE_DIR / "dev.sqlite3"}')}
+DATABASES['default']['CONN_MAX_AGE'] = env.int('DB_CONN_MAX_AGE', default=60)
 AUTH_USER_MODEL = 'accounts.User'
 AUTH_PASSWORD_VALIDATORS = [{'NAME':'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},{'NAME':'django.contrib.auth.password_validation.MinimumLengthValidator'},{'NAME':'django.contrib.auth.password_validation.CommonPasswordValidator'},{'NAME':'django.contrib.auth.password_validation.NumericPasswordValidator'}]
 LANGUAGE_CODE='en-us'; TIME_ZONE='Asia/Kolkata'; USE_I18N=True; USE_TZ=True
@@ -33,4 +34,14 @@ EMAIL_HOST_USER=env('EMAIL_HOST_USER',default='')
 EMAIL_HOST_PASSWORD=env('EMAIL_HOST_PASSWORD',default='')
 DEFAULT_FROM_EMAIL=env('DEFAULT_FROM_EMAIL',default='RESTORA <noreply@localhost>')
 if not DEBUG:
- SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO','https'); SESSION_COOKIE_SECURE=True; CSRF_COOKIE_SECURE=True; SECURE_CONTENT_TYPE_NOSNIFF=True; X_FRAME_OPTIONS='DENY'
+ SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO','https')
+ SESSION_COOKIE_SECURE=True
+ CSRF_COOKIE_SECURE=True
+ SECURE_CONTENT_TYPE_NOSNIFF=True
+ X_FRAME_OPTIONS='DENY'
+ SECURE_SSL_REDIRECT=env.bool('SECURE_SSL_REDIRECT',default=True)
+ SECURE_HSTS_SECONDS=env.int('SECURE_HSTS_SECONDS',default=31536000)
+ SECURE_HSTS_INCLUDE_SUBDOMAINS=env.bool('SECURE_HSTS_INCLUDE_SUBDOMAINS',default=True)
+ SECURE_HSTS_PRELOAD=env.bool('SECURE_HSTS_PRELOAD',default=False)
+ CSRF_COOKIE_SAMESITE='Lax'
+ SESSION_COOKIE_SAMESITE='Lax'
