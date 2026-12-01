@@ -101,11 +101,11 @@ class RoomBookingViewSet(OutletScopedViewSet):
     @action(detail=True,methods=['post'],url_path='transition')
     @transaction.atomic
     def transition(self,request,pk=None):
-        booking=self.get_queryset().select_for_update().get(pk=pk)
+        booking=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         next_status=request.data.get('status')
         allowed={RoomBooking.Status.BOOKED:(RoomBooking.Status.CHECKED_IN,RoomBooking.Status.CANCELLED),RoomBooking.Status.CHECKED_IN:(RoomBooking.Status.CHECKED_OUT,)}
         if next_status not in allowed.get(booking.status,()): raise ValidationError('Booking must move booked → checked in → checked out, or booked → cancelled.')
-        room=Room.objects.select_for_update().get(pk=booking.room_id)
+        room=Room.objects.select_for_update(of=('self',)).get(pk=booking.room_id)
         booking.status=next_status; booking.save(update_fields=['status'])
         if next_status==RoomBooking.Status.CHECKED_IN: room.status=Room.Status.OCCUPIED
         elif next_status==RoomBooking.Status.CHECKED_OUT: room.status=Room.Status.CLEANING
@@ -128,7 +128,7 @@ class PayrollRunViewSet(OutletScopedViewSet):
     @action(detail=True,methods=['post'])
     @transaction.atomic
     def approve(self,request,pk=None):
-        run=self.get_queryset().select_for_update().get(pk=pk)
+        run=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         if run.status!=PayrollRun.Status.DRAFT: raise ValidationError('Only draft payroll runs can be approved.')
         if not run.entries.exists(): raise ValidationError('Add staff payroll entries before approval.')
         run.status=PayrollRun.Status.APPROVED; run.approved_by=request.user; run.approved_at=timezone.now()
@@ -138,7 +138,7 @@ class PayrollRunViewSet(OutletScopedViewSet):
     @action(detail=True,methods=['post'],url_path='mark-paid')
     @transaction.atomic
     def mark_paid(self,request,pk=None):
-        run=self.get_queryset().select_for_update().get(pk=pk)
+        run=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         if run.status!=PayrollRun.Status.APPROVED: raise ValidationError('Only approved payroll runs can be marked paid.')
         reference=request.data.get('payment_reference','').strip()
         if not reference: raise ValidationError({'payment_reference':'Enter the payroll bank transfer or payout reference.'})
@@ -173,14 +173,14 @@ class RestaurantOrderViewSet(OutletScopedViewSet):
     def perform_create(self,serializer):
         order=serializer.save()
         if order.table_id:
-            table=order.table.__class__.objects.select_for_update().get(pk=order.table_id)
+            table=order.table.__class__.objects.select_for_update(of=('self',)).get(pk=order.table_id)
             if table.status != table.Status.AVAILABLE: raise ValidationError('This table is not available.')
             table.status=table.Status.OCCUPIED; table.save(update_fields=['status'])
         self.audit('created',order)
     @action(detail=True,methods=['post'],url_path='send-to-kitchen')
     @transaction.atomic
     def send_to_kitchen(self,request,pk=None):
-        order=self.get_queryset().select_for_update().get(pk=pk)
+        order=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         if order.status != RestaurantOrder.Status.OPEN: raise ValidationError('Only open orders can be sent to kitchen.')
         lines=list(order.lines.all())
         if not lines: raise ValidationError('An order needs at least one line.')
@@ -197,7 +197,7 @@ class RestaurantOrderViewSet(OutletScopedViewSet):
     @action(detail=True,methods=['post'])
     @transaction.atomic
     def close(self,request,pk=None):
-        order=self.get_queryset().select_for_update().get(pk=pk)
+        order=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         if order.status in (RestaurantOrder.Status.CLOSED,RestaurantOrder.Status.VOID): raise ValidationError('Order is already closed or void.')
         lines=list(order.lines.all())
         if not lines: raise ValidationError('An order needs at least one line.')
@@ -210,7 +210,7 @@ class RestaurantOrderViewSet(OutletScopedViewSet):
         for line in lines:
             for recipe in line.menu_item.recipe_ingredients.select_related('inventory_item'):
                 required[recipe.inventory_item_id]=(recipe.inventory_item,required.get(recipe.inventory_item_id,(None,Decimal('0')))[1]+recipe.quantity*line.quantity)
-        locked_stock={item_id:InventoryItem.objects.select_for_update().get(pk=item_id) for item_id in required}
+        locked_stock={item_id:InventoryItem.objects.select_for_update(of=('self',)).get(pk=item_id) for item_id in required}
         for item_id,(item,quantity) in required.items():
             if locked_stock[item_id].on_hand < quantity: raise ValidationError(f'Insufficient stock for {item.name}; invoice was not issued.')
         company=order.outlet.company
@@ -241,7 +241,7 @@ class InvoiceViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True,methods=['post'])
     @transaction.atomic
     def payments(self,request,pk=None):
-        invoice=self.get_queryset().select_for_update().get(pk=pk)
+        invoice=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         from .serializers import InvoicePaymentSerializer
         serializer=InvoicePaymentSerializer(data={**request.data,'invoice':str(invoice.pk)},context={'request':request})
         serializer.is_valid(raise_exception=True)
@@ -263,7 +263,7 @@ class KitchenTicketViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True,methods=['post'],url_path='transition')
     @transaction.atomic
     def transition(self,request,pk=None):
-        ticket=self.get_queryset().select_for_update().get(pk=pk)
+        ticket=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         next_status=request.data.get('status')
         allowed={KitchenTicket.Status.QUEUED:KitchenTicket.Status.PREPARING,KitchenTicket.Status.PREPARING:KitchenTicket.Status.READY,KitchenTicket.Status.READY:KitchenTicket.Status.SERVED}
         if allowed.get(ticket.status)!=next_status: raise ValidationError('Kitchen status must advance queued → preparing → ready → served.')
@@ -284,7 +284,7 @@ class StockMovementViewSet(viewsets.ReadOnlyModelViewSet):
     @transaction.atomic
     def create(self,request,*args,**kwargs):
         serializer=self.get_serializer(data=request.data); serializer.is_valid(raise_exception=True)
-        item=InventoryItem.objects.select_for_update().get(pk=serializer.validated_data['item'].pk)
+        item=InventoryItem.objects.select_for_update(of=('self',)).get(pk=serializer.validated_data['item'].pk)
         if item.on_hand+serializer.validated_data['quantity_delta']<0: raise ValidationError('This movement would make stock negative.')
         movement=serializer.save()
         AuditLog.objects.create(company=movement.item.outlet.company,actor=request.user,action='stock_movement.recorded',target_type='StockMovement',target_id=str(movement.pk),metadata={'kind':movement.kind,'delta':str(movement.quantity_delta),'idempotency_key':movement.idempotency_key})
@@ -298,7 +298,7 @@ class PurchaseOrderViewSet(OutletScopedViewSet):
     @action(detail=True,methods=['post'])
     @transaction.atomic
     def place(self,request,pk=None):
-        po=self.get_queryset().select_for_update().get(pk=pk)
+        po=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         if po.status!=PurchaseOrder.Status.DRAFT: raise ValidationError('Only draft purchase orders can be placed.')
         if not po.lines.exists(): raise ValidationError('Add purchase lines before placing the order.')
         po.status=PurchaseOrder.Status.ORDERED; po.ordered_at=timezone.now(); po.save(update_fields=['status','ordered_at'])
@@ -306,10 +306,10 @@ class PurchaseOrderViewSet(OutletScopedViewSet):
     @action(detail=True,methods=['post'])
     @transaction.atomic
     def receive(self,request,pk=None):
-        po=self.get_queryset().select_for_update().get(pk=pk)
+        po=self.get_queryset().select_for_update(of=('self',)).get(pk=pk)
         if po.status!=PurchaseOrder.Status.ORDERED: raise ValidationError('Only placed purchase orders can be received.')
-        for line in po.lines.select_for_update().all():
-            item=InventoryItem.objects.select_for_update().get(pk=line.item_id)
+        for line in po.lines.select_for_update(of=('self',)).all():
+            item=InventoryItem.objects.select_for_update(of=('self',)).get(pk=line.item_id)
             StockMovement.objects.create(item=item,kind=StockMovement.Kind.RECEIPT,quantity_delta=line.quantity,reference=f'Purchase order {po.pk}',idempotency_key=f'po:{po.pk}:line:{line.pk}')
         from finance.services import purchase_receipt_posting
         purchase_receipt_posting(po)
