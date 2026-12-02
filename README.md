@@ -12,7 +12,7 @@ A Django foundation for hospitality operations, with working restaurant, stock, 
 
 PostgreSQL 16 data persists in the `postgres_data` named volume. For cloud, use managed PostgreSQL and Redis services through `DATABASE_URL` and `REDIS_URL`, set `DEBUG=0`, and configure `ALLOWED_HOSTS`, HTTPS proxy, TLS termination, backups and secret storage. Do not expose databases publicly. Configure `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and `DEFAULT_FROM_EMAIL` for password-reset delivery; local development defaults to printing reset links to the console.
 
-For detailed LAN and cloud instructions, see [DEPLOYMENT.md](DEPLOYMENT.md). A provider-neutral managed-database cloud Compose file is provided in `compose.cloud.yaml`; it is deployment configuration and has not been deployed to a cloud account.
+For detailed LAN and cloud instructions, see [DEPLOYMENT.md](DEPLOYMENT.md). The provider-neutral managed-database cloud Compose path is `compose.cloud.yaml`; run it on a provisioned Linux VM with `scripts/deploy-cloud.sh` after configuring `.env.cloud` and HTTPS ingress. GitHub Actions checks migrations/tests and builds the container on pushes and pull requests. The project does not provision cloud resources, publish an image, or deploy automatically.
 
 For the builder's automated checks and end-to-end smoke-test sequence, see [RELEASE_TESTING.md](RELEASE_TESTING.md). On Windows, run `scripts\test-docker-windows.bat` from PowerShell after starting Compose.
 

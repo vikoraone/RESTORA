@@ -19,12 +19,10 @@ The cloud Compose configuration is provider-neutral and expects a Linux VM with 
 
 1. Copy `.env.cloud.example` to `.env.cloud` and replace every placeholder with real deployment values. Set the exact public hostname in `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`, a unique random Django secret, private managed-service URLs, and SMTP credentials. Never commit `.env.cloud`.
 2. Configure managed PostgreSQL 16 and Redis to accept connections only from the VM/private network. Enable provider backups, encryption, monitoring, and restore procedures.
-3. Build the image: `docker compose -f compose.cloud.yaml build`.
-4. Before switching application traffic to a release, run migrations once: `docker compose -f compose.cloud.yaml --profile deploy run --rm migrate`.
-5. Start/update the app: `docker compose -f compose.cloud.yaml up -d web`.
-6. Check `https://<your-host>/api/health/`, then register the company owner at `/accounts/register/` or create an administrator with `docker compose -f compose.cloud.yaml exec web python manage.py createsuperuser`.
+3. From a Linux VM with Docker Compose and `curl` installed, run `chmod +x scripts/deploy-cloud.sh` once, then `RESTORA_HEALTHCHECK_URL=https://<your-host>/api/health/ ./scripts/deploy-cloud.sh`. The script checks required deployment settings, builds the app, runs migrations before updating the web service, and waits for the public HTTPS health endpoint. It does not create cloud resources or alter DNS, firewall, TLS ingress, PostgreSQL, or Redis.
+4. Register the company owner at `/accounts/register/` or create an administrator with `docker compose -f compose.cloud.yaml exec web python manage.py createsuperuser`.
 
-Keep the previous image available for rollback. Review migration reversibility and take a database backup before production migrations. The Compose file prepares the deployment; it does not provision cloud resources, configure a domain/certificate, or deploy the application by itself.
+Keep the previous image available for rollback. Review migration reversibility and take a database backup before production migrations. The GitHub Actions workflow runs checks and builds the container image; it does not publish an image or deploy it. The cloud script operates on an already-provisioned VM and services; it does not provision cloud resources, configure a domain/certificate, or configure provider-specific backups and alerts.
 
 ## Data and synchronization boundaries
 
