@@ -12,9 +12,15 @@ class AccountSerializer(serializers.ModelSerializer):
         fields=['id','company','code','name','kind','is_active']
         read_only_fields=['id']
     def validate_company(self,company):
+        if self.instance and company.pk!=self.instance.company_id: raise serializers.ValidationError('An account cannot be moved to another company.')
         membership=Membership.objects.filter(company=company,user=self.context['request'].user).first()
         if membership is None or membership.role not in (Membership.Role.OWNER,Membership.Role.ADMIN): raise serializers.ValidationError('Company owner or administrator access is required to manage accounts.')
         return company
+    def validate(self,attrs):
+        if self.instance and self.instance.lines.exists():
+            if attrs.get('code',self.instance.code)!=self.instance.code or attrs.get('kind',self.instance.kind)!=self.instance.kind:
+                raise serializers.ValidationError('Account code and type cannot change after the account is used in a journal.')
+        return attrs
 
 
 class JournalLineInputSerializer(serializers.Serializer):

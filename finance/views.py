@@ -33,17 +33,28 @@ class AccountWritePermission(BasePermission):
 
 class AccountViewSet(FinanceScope,viewsets.ModelViewSet):
     lookup_value_regex=r'[0-9a-fA-F-]{36}'
-    serializer_class=AccountSerializer; permission_classes=[IsAuthenticated,AccountWritePermission]
+    serializer_class=AccountSerializer; permission_classes=[IsAuthenticated,AccountWritePermission]; http_method_names=['get','post','put','patch','head','options']
     def get_queryset(self): return Account.objects.filter(company_id__in=self.visible_company_ids(self.request.user)).select_related('company')
     def perform_create(self,serializer):
         account=serializer.save()
         from core.models import AuditLog
         AuditLog.objects.create(company=account.company,actor=self.request.user,action='account.created',target_type='Account',target_id=str(account.pk))
+    def perform_update(self,serializer):
+        account=serializer.save()
+        from core.models import AuditLog
+        AuditLog.objects.create(company=account.company,actor=self.request.user,action='account.updated',target_type='Account',target_id=str(account.pk))
+
+
+class JournalWritePermission(BasePermission):
+    def has_permission(self,request,view):
+        if request.method in SAFE_METHODS: return True
+        company_id=request.data.get('company')
+        return Membership.objects.filter(company_id=company_id,user=request.user,role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).exists()
 
 
 class JournalEntryViewSet(FinanceScope,viewsets.ReadOnlyModelViewSet):
     lookup_value_regex=r'[0-9a-fA-F-]{36}'
-    serializer_class=JournalEntrySerializer; permission_classes=[IsAuthenticated]
+    serializer_class=JournalEntrySerializer; permission_classes=[IsAuthenticated,JournalWritePermission]
     def get_queryset(self): return JournalEntry.objects.filter(company_id__in=self.visible_company_ids(self.request.user)).prefetch_related('lines__account').distinct()
     def create(self,request,*args,**kwargs):
         serializer=JournalEntryCreateSerializer(data=request.data); serializer.is_valid(raise_exception=True)
@@ -53,9 +64,10 @@ class JournalEntryViewSet(FinanceScope,viewsets.ReadOnlyModelViewSet):
         for line in data['lines']:
             account=line['_account']; side='debit' if line['debit'] else 'credit'; amount=line['debit'] or line['credit']
             lines.append((account.code,account.name,account.kind,side,amount,line.get('memo','')))
-        entry,_=post_entry(company=company,description=data['description'],idempotency_key=data['idempotency_key'],lines=lines,source_type='manual')
-        from core.models import AuditLog
-        AuditLog.objects.create(company=company,actor=request.user,action='journal_entry.posted',target_type='JournalEntry',target_id=str(entry.pk),metadata={'idempotency_key':entry.idempotency_key})
+        entry,created=post_entry(company=company,description=data['description'],idempotency_key=data['idempotency_key'],lines=lines,source_type='manual')
+        if created:
+            from core.models import AuditLog
+            AuditLog.objects.create(company=company,actor=request.user,action='journal_entry.posted',target_type='JournalEntry',target_id=str(entry.pk),metadata={'idempotency_key':entry.idempotency_key})
         entry=self.get_queryset().get(pk=entry.pk)
         return Response(JournalEntrySerializer(entry).data,status=status.HTTP_201_CREATED)
 

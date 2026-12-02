@@ -17,6 +17,7 @@ def ensure_chart(company):
 @transaction.atomic
 def post_entry(*,company,description,idempotency_key,lines,source_type='',source_id='',posting_date=None):
     company=type(company).objects.select_for_update().get(pk=company.pk)
+    posting_date=posting_date or timezone.localdate()
     clean=[]
     for code,name,kind,side,amount,memo in lines:
         amount=Decimal(amount).quantize(Decimal('0.01'))
@@ -30,9 +31,11 @@ def post_entry(*,company,description,idempotency_key,lines,source_type='',source
     if existing:
         expected=sorted((account.pk,side,amount,memo) for account,side,amount,memo in clean)
         actual=sorted((line.account_id,'debit' if line.debit else 'credit',line.debit or line.credit,line.memo) for line in existing.lines.all())
-        if expected!=actual: raise ValidationError('Idempotency key was already used for different journal data.')
+        if (expected!=actual or existing.description!=description or existing.source_type!=source_type
+                or existing.source_id!=source_id or existing.posting_date!=posting_date):
+            raise ValidationError('Idempotency key was already used for different journal data.')
         return existing,False
-    entry=JournalEntry.objects.create(company=company,posting_date=posting_date or timezone.localdate(),description=description,source_type=source_type,source_id=source_id,idempotency_key=idempotency_key)
+    entry=JournalEntry.objects.create(company=company,posting_date=posting_date,description=description,source_type=source_type,source_id=source_id,idempotency_key=idempotency_key)
     for account,side,amount,memo in clean:
         JournalLine.objects.create(entry=entry,account=account,memo=memo,debit=amount if side=='debit' else 0,credit=amount if side=='credit' else 0)
     return entry,True

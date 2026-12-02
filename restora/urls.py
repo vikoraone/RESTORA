@@ -4,11 +4,11 @@ from django.http import JsonResponse
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
-from core.views import CompanyViewSet, OutletViewSet, dashboard, register_company
+from core.views import CompanyViewSet, MembershipViewSet, OutletViewSet, dashboard, register_company
 from operations import views as ops
 from finance import views as finance_views
 from operations.public_views import public_order
-router=DefaultRouter(); router.register('companies',CompanyViewSet,basename='company'); router.register('outlets',OutletViewSet,basename='outlet')
+router=DefaultRouter(); router.register('companies',CompanyViewSet,basename='company'); router.register('outlets',OutletViewSet,basename='outlet'); router.register('memberships',MembershipViewSet,basename='membership')
 router.register('operations/summary',ops.DashboardSummaryViewSet,basename='operations-summary')
 router.register('operations/customers',ops.CustomerViewSet,basename='operations-customers')
 router.register('operations/tables',ops.DiningTableViewSet,basename='operations-tables')

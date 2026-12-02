@@ -38,13 +38,16 @@ class ReservationSerializer(OutletModelSerializer):
     class Meta:
         model = Reservation
         fields = ['id','outlet','customer','table','starts_at','ends_at','party_size','status','notes','created_at']
-        read_only_fields = ['id','created_at']
+        read_only_fields = ['id','created_at','status']
     def validate(self, attrs):
+        if 'status' in self.initial_data: raise serializers.ValidationError({'status':'Use the reservation transition endpoint to change status.'})
         outlet = attrs.get('outlet', getattr(self.instance,'outlet',None))
         customer = attrs.get('customer', getattr(self.instance,'customer',None))
         table = attrs.get('table', getattr(self.instance,'table',None))
         if customer and customer.company_id != outlet.company_id: raise serializers.ValidationError({'customer':'Customer must belong to the outlet company.'})
         if table and table.outlet_id != outlet.id: raise serializers.ValidationError({'table':'Table must belong to this outlet.'})
+        party_size=attrs.get('party_size',getattr(self.instance,'party_size',None))
+        if table and party_size and party_size>table.seats: raise serializers.ValidationError({'party_size':'Party size exceeds the selected table capacity.'})
         starts=attrs.get('starts_at',getattr(self.instance,'starts_at',None)); ends=attrs.get('ends_at',getattr(self.instance,'ends_at',None))
         if table and starts and ends and table.reservations.filter(status__in=['booked','seated'],starts_at__lt=ends,ends_at__gt=starts).exclude(pk=getattr(self.instance,'pk',None)).exists(): raise serializers.ValidationError({'table':'Table already has a reservation for this time.'})
         return attrs
@@ -70,7 +73,7 @@ class MenuItemSerializer(OutletModelSerializer):
 
 class OrderLineInputSerializer(serializers.Serializer):
     menu_item = serializers.UUIDField()
-    quantity = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(min_value=1,max_value=10000)
     notes = serializers.CharField(max_length=300, allow_blank=True, required=False)
 
 
@@ -153,6 +156,7 @@ class InventoryItemSerializer(OutletModelSerializer):
 
 
 class StockMovementSerializer(serializers.ModelSerializer):
+    idempotency_key=serializers.CharField(max_length=100,validators=[])
     class Meta:
         model=StockMovement
         fields=['id','item','kind','quantity_delta','reference','idempotency_key','created_at']
@@ -191,12 +195,26 @@ class PurchaseOrderSerializer(OutletModelSerializer):
         rows=validated_data.pop('lines'); po=PurchaseOrder.objects.create(**validated_data)
         for row in rows: PurchaseLine.objects.create(purchase_order=po,**row)
         return po
+    @transaction.atomic
+    def update(self,instance,validated_data):
+        if instance.status!=PurchaseOrder.Status.DRAFT: raise serializers.ValidationError('Only draft purchase orders can be edited.')
+        rows=validated_data.pop('lines',None)
+        for field,value in validated_data.items(): setattr(instance,field,value)
+        instance.save()
+        if rows is not None:
+            instance.lines.all().delete()
+            for row in rows: PurchaseLine.objects.create(purchase_order=instance,**row)
+        return instance
 
 
 class RoomSerializer(OutletModelSerializer):
     class Meta:
         model=Room
         fields=['id','outlet','number','room_type','nightly_rate','status']
+        read_only_fields=['id','status']
+    def validate(self,attrs):
+        if 'status' in self.initial_data: raise serializers.ValidationError({'status':'Use room booking, housekeeping, or maintenance actions to change room status.'})
+        return attrs
 
 
 class RoomBookingSerializer(OutletModelSerializer):
@@ -217,8 +235,9 @@ class HousekeepingTaskSerializer(OutletModelSerializer):
     class Meta:
         model=HousekeepingTask
         fields=['id','outlet','room','assigned_to','due_at','status','notes','created_at']
-        read_only_fields=['id','created_at']
+        read_only_fields=['id','created_at','status']
     def validate(self,attrs):
+        if 'status' in self.initial_data: raise serializers.ValidationError({'status':'Use the housekeeping transition endpoint to change status.'})
         outlet=attrs.get('outlet',getattr(self.instance,'outlet',None)); room=attrs.get('room'); staff=attrs.get('assigned_to')
         if room and room.outlet_id != outlet.id: raise serializers.ValidationError({'room':'Room must belong to this outlet.'})
         if staff and staff.outlet_id != outlet.id: raise serializers.ValidationError({'assigned_to':'Staff profile must belong to this outlet.'})
@@ -229,7 +248,9 @@ class BanquetEventSerializer(OutletModelSerializer):
     class Meta:
         model=BanquetEvent
         fields=['id','outlet','customer','name','starts_at','guest_count','status','notes']
+        read_only_fields=['status']
     def validate(self,attrs):
+        if 'status' in self.initial_data: raise serializers.ValidationError({'status':'Use the event transition endpoint to change status.'})
         outlet=attrs.get('outlet',getattr(self.instance,'outlet',None)); customer=attrs.get('customer')
         if customer and customer.company_id != outlet.company_id: raise serializers.ValidationError({'customer':'Customer must belong to this company.'})
         return attrs

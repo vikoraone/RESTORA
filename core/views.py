@@ -1,5 +1,5 @@
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated, SAFE_METHODS
 from django.shortcuts import render
 from django.contrib.auth import login
 from django.db import transaction
@@ -8,18 +8,41 @@ from django.views.decorators.http import require_http_methods
 from accounts.forms import CompanyRegistrationForm
 from accounts.models import User
 from .models import Company,Outlet,Membership,AuditLog
-from .serializers import CompanySerializer,OutletSerializer
+from .serializers import CompanySerializer,MembershipSerializer,OutletSerializer
+
+
+class CompanyOwnerOrAdminPermission(BasePermission):
+ def has_permission(self,request,view): return request.user.is_authenticated
+ def has_object_permission(self,request,view,obj):
+  if request.method in SAFE_METHODS: return True
+  company=obj if isinstance(obj,Company) else obj.company
+  return Membership.objects.filter(company=company,user=request.user,role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).exists()
+
+
+class MembershipManagementPermission(BasePermission):
+ def has_permission(self,request,view): return request.user.is_authenticated
+ def has_object_permission(self,request,view,obj):
+  if request.method in SAFE_METHODS: return True
+  actor=Membership.objects.filter(company=obj.company,user=request.user).first()
+  if actor is None or actor.role not in (Membership.Role.OWNER,Membership.Role.ADMIN): return False
+  return obj.role!=Membership.Role.OWNER or actor.role==Membership.Role.OWNER
+
+
 class CompanyViewSet(viewsets.ModelViewSet):
  lookup_value_regex=r'[0-9a-fA-F-]{36}'
- serializer_class=CompanySerializer; permission_classes=[IsAuthenticated]
+ serializer_class=CompanySerializer; permission_classes=[CompanyOwnerOrAdminPermission]; http_method_names=['get','post','put','patch','head','options']
  def get_queryset(self): return Company.objects.filter(memberships__user=self.request.user).distinct()
+ @transaction.atomic
  def perform_create(self,serializer):
   company=serializer.save(); Membership.objects.create(company=company,user=self.request.user,role=Membership.Role.OWNER); AuditLog.objects.create(company=company,actor=self.request.user,action='company.created',target_type='Company',target_id=str(company.id))
   from finance.services import ensure_chart
   ensure_chart(company)
+ def perform_update(self,serializer):
+  company=serializer.save()
+  AuditLog.objects.create(company=company,actor=self.request.user,action='company.updated',target_type='Company',target_id=str(company.pk))
 class OutletViewSet(viewsets.ModelViewSet):
  lookup_value_regex=r'[0-9a-fA-F-]{36}'
- serializer_class=OutletSerializer; permission_classes=[IsAuthenticated]
+ serializer_class=OutletSerializer; permission_classes=[CompanyOwnerOrAdminPermission]; http_method_names=['get','post','patch','put','head','options']
  def get_queryset(self): return Outlet.objects.filter(company__memberships__user=self.request.user).distinct()
  def perform_create(self,serializer):
   company=serializer.validated_data['company']
@@ -28,6 +51,43 @@ class OutletViewSet(viewsets.ModelViewSet):
    from rest_framework.exceptions import PermissionDenied
    raise PermissionDenied('Only company owners and administrators may create outlets.')
   outlet=serializer.save(); AuditLog.objects.create(company=outlet.company,actor=self.request.user,action='outlet.created',target_type='Outlet',target_id=str(outlet.id))
+ def perform_update(self,serializer):
+  outlet=serializer.save()
+  AuditLog.objects.create(company=outlet.company,actor=self.request.user,action='outlet.updated',target_type='Outlet',target_id=str(outlet.pk))
+
+
+class MembershipViewSet(viewsets.ModelViewSet):
+ lookup_value_regex=r'[0-9a-fA-F-]{36}'
+ serializer_class=MembershipSerializer; permission_classes=[MembershipManagementPermission]; http_method_names=['get','post','patch','delete','head','options']
+ def get_queryset(self): return Membership.objects.filter(company__memberships__user=self.request.user).select_related('company','user').distinct()
+ def perform_create(self,serializer):
+  member=serializer.save()
+  AuditLog.objects.create(company=member.company,actor=self.request.user,action='membership.created',target_type='Membership',target_id=str(member.pk),metadata={'role':member.role,'user_id':str(member.user_id)})
+ @transaction.atomic
+ def perform_update(self,serializer):
+  member=serializer.instance; actor=Membership.objects.filter(company=member.company,user=self.request.user).first()
+  Company.objects.select_for_update().get(pk=member.company_id)
+  next_role=serializer.validated_data.get('role',member.role)
+  if member.role==Membership.Role.OWNER and next_role!=Membership.Role.OWNER and member.company.memberships.filter(role=Membership.Role.OWNER).count()<=1:
+   from rest_framework.exceptions import ValidationError
+   raise ValidationError({'role':'A company must always have at least one owner.'})
+  if actor and actor.role!=Membership.Role.OWNER and member.role==Membership.Role.OWNER:
+   from rest_framework.exceptions import PermissionDenied
+   raise PermissionDenied('Only an owner can change another owner membership.')
+  updated=serializer.save()
+  AuditLog.objects.create(company=updated.company,actor=self.request.user,action='membership.updated',target_type='Membership',target_id=str(updated.pk),metadata={'role':updated.role,'user_id':str(updated.user_id)})
+ @transaction.atomic
+ def perform_destroy(self,instance):
+  actor=Membership.objects.filter(company=instance.company,user=self.request.user).first()
+  Company.objects.select_for_update().get(pk=instance.company_id)
+  if actor and actor.role!=Membership.Role.OWNER and instance.role==Membership.Role.OWNER:
+   from rest_framework.exceptions import PermissionDenied
+   raise PermissionDenied('Only an owner can remove another owner membership.')
+  if instance.role==Membership.Role.OWNER and instance.company.memberships.filter(role=Membership.Role.OWNER).count()<=1:
+   from rest_framework.exceptions import ValidationError
+   raise ValidationError('A company must always have at least one owner.')
+  AuditLog.objects.create(company=instance.company,actor=self.request.user,action='membership.deleted',target_type='Membership',target_id=str(instance.pk),metadata={'role':instance.role,'user_id':str(instance.user_id)})
+  instance.delete()
 def dashboard(request):
  if not request.user.is_authenticated:
   from django.shortcuts import redirect
